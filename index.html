@@ -119,7 +119,7 @@ li b.n{color:var(--neg)}
 <section id="zones" hidden>
   <div class="hero"><small>Où aller maintenant ?</small><strong id="best">—</strong><small id="bestsub"></small></div>
   <div class="grid" id="grid"></div>
-  <p class="note">Schéma des communes d'Abidjan, pas une carte exacte. Seuls les signalements de la dernière heure comptent.</p>
+  <p class="note">Schéma des communes d'Abidjan, pas une carte exacte. Chaque signalement reste visible 12 heures.</p>
   <h2 id="qtitle">Quartiers signalés</h2>
   <div class="card"><ul class="list q" id="qlist"></ul></div>
   <h2>Signaler la demande là où tu es</h2>
@@ -213,21 +213,22 @@ function summary(dates){
 }
 
 /* ---------- zones ---------- */
-const ago=t=>{const m=Math.max(0,Math.round((Date.now()-t)/60000));return m<1?"à l'instant":'il y a '+m+' min'};
+const WINDOW=12*3600000;
+const ago=t=>{const m=Math.max(0,Math.round((Date.now()-t)/60000));if(m<1)return "à l'instant";if(m<60)return 'il y a '+m+' min';const h=Math.floor(m/60);return 'il y a '+h+' h'+(m%60?' '+pad(m%60):'')};
 async function loadReports(){
-  const since=new Date(Date.now()-3600000).toISOString();
+  const since=new Date(Date.now()-WINDOW).toISOString();
   const {data,error}=await sb.from('zone_reports').select('commune,quartier,level,created_at').gte('created_at',since);
   if(error)return;
   reports=data.map(r=>({zone:r.commune,quartier:r.quartier||'',level:r.level,t:Date.parse(r.created_at)})).filter(x=>ZONES.includes(x.zone)&&x.level>=1&&x.level<=3);
   if(tab==='zones')renderZones();
 }
 function renderZones(){
-  const all=reports.filter(x=>Date.now()-x.t<3600000);
+  const all=reports.filter(x=>Date.now()-x.t<WINDOW);
   const st=ZONES.map(z=>{const r=all.filter(x=>x.zone===z),avg=r.length?r.reduce((s,x)=>s+x.level,0)/r.length:0;return{z,n:r.length,avg,lvl:r.length?Math.round(avg):0,last:r.length?Math.max(...r.map(x=>x.t)):0}});
   $('#grid').innerHTML=st.map(s=>`<button class="z l${s.lvl}" data-z="${s.z}" aria-pressed="${s.z===selected}"><b>${s.z}</b><span>${s.n?LV[s.lvl]+'<br>'+s.n+' signalement'+(s.n>1?'s':'')+', '+ago(s.last):'Aucun signalement'}</span></button>`).join('');
   const best=st.filter(s=>s.n).sort((a,b)=>b.avg-a.avg||b.n-a.n)[0];
   $('#best').textContent=best?best.z:'Aucune zone connue';
-  $('#bestsub').textContent=best?LV[best.lvl]+', '+best.n+' signalement'+(best.n>1?'s':'')+' dans la dernière heure.':'Aucun signalement depuis 1 h. Signale la demande autour de toi.';
+  $('#bestsub').textContent=best?LV[best.lvl]+', '+best.n+' signalement'+(best.n>1?'s':'')+' dans les 12 dernières heures.':'Aucun signalement depuis 12 h. Signale la demande autour de toi.';
   $('#qtitle').textContent='Quartiers signalés à '+selected;
   const q=all.filter(x=>x.zone===selected&&x.quartier).sort((a,b)=>b.t-a.t).slice(0,8);
   $('#qlist').innerHTML=q.length?q.map(x=>`<li><span><b>${esc(x.quartier)}</b><br><small>${LV[x.level]}</small></span><small>${ago(x.t)}</small></li>`).join(''):'<li class="empty">Aucun quartier précisé pour cette commune.</li>';
