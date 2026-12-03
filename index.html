@@ -75,6 +75,13 @@ li b.n{color:var(--neg)}
 .vb.on{background:var(--green);border-color:var(--green);color:#fff}
 .vb[data-v="-1"].on{background:var(--neg);border-color:var(--neg)}
 .vb:disabled{opacity:.6;cursor:default}
+.vt small{color:var(--muted)}
+.seg{display:flex;gap:4px;background:var(--line);padding:4px;border-radius:12px;margin:14px 0}
+.seg button{flex:1;min-height:44px;border:0;background:transparent;border-radius:9px;font-weight:600;color:var(--muted);cursor:pointer;padding:0 6px}
+.seg button[aria-selected="true"]{background:var(--paper);color:var(--ink)}
+.lv .btn[data-k="bouchon"]{border-color:var(--orange)}
+.lv .btn[data-k="accident"]{border-color:var(--neg)}
+.lv .btn[data-k="route_barree"]{border-color:var(--ink)}
 @media (prefers-color-scheme:dark){.vb.on{color:#0F1A17}}
 .msg{min-height:1.4em;font-size:15px;margin:10px 0 0}
 .msg.err{color:var(--neg)}
@@ -123,6 +130,11 @@ li b.n{color:var(--neg)}
 <section id="mois" hidden></section>
 
 <section id="zones" hidden>
+  <div class="seg">
+    <button data-sub="demande" aria-selected="true">Demande clients</button>
+    <button data-sub="alertes" aria-selected="false">Alertes route</button>
+  </div>
+  <div id="zdemande">
   <div class="hero"><small>Où aller maintenant ?</small><strong id="best">—</strong><small id="bestsub"></small></div>
   <div class="grid" id="grid"></div>
   <p class="note">Schéma des communes d'Abidjan, pas une carte exacte. Chaque signalement reste visible 12 heures, les plus récents comptent davantage. Un signalement contredit par au moins 2 chauffeurs est masqué.</p>
@@ -142,6 +154,27 @@ li b.n{color:var(--neg)}
     </div>
     <p class="msg" id="msg"></p>
   </div>
+  </div>
+  <div id="zalertes" hidden>
+    <div class="hero" id="ahero"><small>Sur la route en ce moment</small><strong id="acount">—</strong><small id="asub"></small></div>
+    <h2>Alertes en cours</h2>
+    <div class="card"><ul class="list q" id="alist"></ul></div>
+    <p class="msg" id="avmsg"></p>
+    <p class="note">Une alerte reste visible 3 heures. Elle est masquée si au moins 2 chauffeurs disent qu'elle n'est plus d'actualité. Tu peux retirer la tienne quand c'est réglé.</p>
+    <h2>Signaler un problème sur la route</h2>
+    <div class="card p">
+      <label for="acommune">Commune</label>
+      <select id="acommune" class="field"></select>
+      <label for="aquartier">Quartier ou route (facultatif)</label>
+      <input id="aquartier" class="field" maxlength="40" autocomplete="off" placeholder="Ex. Pont HKB, boulevard Latrille">
+      <div class="lv" id="ak">
+        <button class="btn" data-k="bouchon">Bouchon</button>
+        <button class="btn" data-k="accident">Accident</button>
+        <button class="btn" data-k="route_barree">Route barrée</button>
+      </div>
+      <p class="msg" id="almsg"></p>
+    </div>
+  </div>
 </section>
 </div>
 </main>
@@ -159,8 +192,10 @@ const fmt=n=>new Intl.NumberFormat('fr-FR').format(n)+' F';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ZONES=['Yopougon','Abobo','Bingerville','Attécoubé','Adjamé','Cocody','Plateau','Treichville','Koumassi','Marcory','Port-Bouët'];
 const LV={1:'Peu de clients',2:'Demande moyenne',3:'Forte demande'};
+const KINDS={bouchon:'Bouchon',accident:'Accident',route_barree:'Route barrée'};
+const AWINDOW=3*3600000;
 
-let user=null,days={},reports=[],votes=[],selected=ZONES[0],tab='jour',saveT,cur=new Date();
+let user=null,days={},reports=[],votes=[],alerts=[],avotes=[],sub='demande',selected=ZONES[0],tab='jour',saveT,cur=new Date();
 cur.setHours(12,0,0,0);
 
 /* ---------- connexion ---------- */
@@ -243,15 +278,16 @@ function enrich(r){
 }
 function renderZones(){
   const all=reports.map(enrich).filter(x=>Date.now()-x.t<WINDOW&&!x.hidden);
+  const act=activeAlerts();
   const st=ZONES.map(z=>{
     const r=all.filter(x=>x.zone===z),W=r.reduce((s,x)=>s+x.w,0);
     const avg=W?r.reduce((s,x)=>s+x.w*x.level,0)/W:0;
-    return{z,n:r.length,c:r.reduce((s,x)=>s+x.c,0),avg,score:avg*W/(W+1),lvl:r.length?Math.round(avg):0,last:r.length?Math.max(...r.map(x=>x.t)):0}
+    return{z,n:r.length,c:r.reduce((s,x)=>s+x.c,0),avg,score:avg*W/(W+1),lvl:r.length?Math.round(avg):0,last:r.length?Math.max(...r.map(x=>x.t)):0,a:act.filter(x=>x.zone===z).length}
   });
-  $('#grid').innerHTML=st.map(s=>`<button class="z l${s.lvl}" data-z="${s.z}" aria-pressed="${s.z===selected}"><b>${s.z}</b><span>${s.n?LV[s.lvl]+'<br>'+s.n+' signalement'+(s.n>1?'s':'')+', '+ago(s.last)+(s.c?'<br>✓ '+s.c+' confirmation'+(s.c>1?'s':''):s.n===1?'<br>À confirmer':''):'Aucun signalement'}</span></button>`).join('');
+  $('#grid').innerHTML=st.map(s=>`<button class="z l${s.lvl}" data-z="${s.z}" aria-pressed="${s.z===selected}"><b>${s.z}</b><span>${(s.n?LV[s.lvl]+'<br>'+s.n+' signalement'+(s.n>1?'s':'')+', '+ago(s.last)+(s.c?'<br>✓ '+s.c+' confirmation'+(s.c>1?'s':''):s.n===1?'<br>À confirmer':''):'Aucun signalement')+(s.a?'<br>⚠ '+s.a+' alerte'+(s.a>1?'s':''):'')}</span></button>`).join('');
   const best=st.filter(s=>s.n).sort((a,b)=>b.score-a.score||b.n-a.n)[0];
   $('#best').textContent=best?best.z:'Aucune zone connue';
-  $('#bestsub').textContent=best?LV[best.lvl]+', '+best.n+' signalement'+(best.n>1?'s':'')+(best.c?', '+best.c+' confirmation'+(best.c>1?'s':''):'')+' dans les 12 dernières heures.'+(best.n===1&&!best.c?' À confirmer.':''):'Aucun signalement depuis 12 h. Signale la demande autour de toi.';
+  $('#bestsub').textContent=best?LV[best.lvl]+', '+best.n+' signalement'+(best.n>1?'s':'')+(best.c?', '+best.c+' confirmation'+(best.c>1?'s':''):'')+' dans les 12 dernières heures.'+(best.n===1&&!best.c?' À confirmer.':'')+(best.a?' ⚠ '+best.a+' alerte'+(best.a>1?'s':'')+' sur la route.':''):'Aucun signalement depuis 12 h. Signale la demande autour de toi.';
   $('#qtitle').textContent='Signalements à '+selected;
   const q=all.filter(x=>x.zone===selected).sort((a,b)=>b.t-a.t).slice(0,8);
   $('#qlist').innerHTML=q.length?q.map(x=>{
@@ -285,6 +321,75 @@ document.querySelectorAll('#lv .btn').forEach(b=>b.onclick=async()=>{
   loadReports();
 });
 
+/* ---------- alertes route ---------- */
+const asay=(t,err)=>{const m=$('#almsg');m.textContent=t;m.className='msg'+(err?' err':'')};
+const avsay=(t,err)=>{const m=$('#avmsg');m.textContent=t;m.className='msg'+(err?' err':'')};
+async function loadAlerts(){
+  const since=new Date(Date.now()-AWINDOW).toISOString();
+  const [al,vt]=await Promise.all([
+    sb.from('road_alerts').select('id,user_id,commune,quartier,kind,created_at').gte('created_at',since).order('created_at',{ascending:false}).limit(100),
+    sb.from('alert_votes').select('voter_id,alert_id,vote').gte('created_at',since)
+  ]);
+  if(al.error)return;
+  alerts=al.data.filter(a=>ZONES.includes(a.commune)&&KINDS[a.kind]).map(a=>({id:a.id,uid:a.user_id,zone:a.commune,quartier:a.quartier||'',kind:a.kind,t:Date.parse(a.created_at)}));
+  avotes=vt.error?[]:vt.data.map(v=>({voter:v.voter_id,id:v.alert_id,vote:v.vote}));
+  if(tab==='zones'){renderZones();renderAlerts()}
+}
+function enrichA(a){
+  const v=avotes.filter(x=>x.id===a.id);
+  const c=v.filter(x=>x.vote===1).length,d=v.filter(x=>x.vote===-1).length;
+  const mine=v.find(x=>x.voter===user.id);
+  return{...a,c,d,mine:mine?mine.vote:0,hidden:d>=2&&d>c};
+}
+function activeAlerts(){return alerts.map(enrichA).filter(a=>Date.now()-a.t<AWINDOW&&!a.hidden)}
+function renderAlerts(){
+  const act=activeAlerts().sort((a,b)=>b.t-a.t),n=act.length;
+  const by=k=>act.filter(a=>a.kind===k).length;
+  const parts=[['bouchon','bouchon','bouchons'],['accident','accident','accidents'],['route_barree','route barrée','routes barrées']].map(([k,s,p])=>[by(k),s,p]).filter(x=>x[0]).map(([c,s,p])=>c+' '+(c>1?p:s));
+  $('#ahero').classList.toggle('neg',n>0);
+  $('#acount').textContent=n?n+' alerte'+(n>1?'s':''):'Rien à signaler';
+  $('#asub').textContent=n?parts.join(', ')+' dans les 3 dernières heures.':'Aucune alerte dans les 3 dernières heures.';
+  $('#alist').innerHTML=n?act.slice(0,20).map(a=>{
+    const btn=(v,l,k)=>`<button class="vb${a.mine===v?' on':''}" data-a="${esc(a.id)}" data-v="${v}" aria-pressed="${a.mine===v}">${l}${k?' ('+k+')':''}</button>`;
+    const ctl=a.uid===user.id
+      ?'<span class="vt"><small style="flex:1;align-self:center">Ton alerte'+(a.c||a.d?' : ✓ '+a.c+', ✗ '+a.d:'')+'</small><button class="vb" data-del="'+esc(a.id)+'">Retirer</button></span>'
+      :'<span class="vt">'+btn(1,'✓ Toujours là',a.c)+btn(-1,'✗ Plus là',a.d)+'</span>';
+    return`<li><span><b>${KINDS[a.kind]}</b> à ${esc(a.zone)}${a.quartier?' ('+esc(a.quartier)+')':''}<br><small>${ago(a.t)}</small></span>${ctl}</li>`;
+  }).join(''):'<li class="empty">Aucune alerte pour le moment. Signale un problème sur ta route pour prévenir les autres.</li>';
+}
+function renderSub(){
+  document.querySelectorAll('.seg button').forEach(b=>b.setAttribute('aria-selected',b.dataset.sub===sub));
+  $('#zdemande').hidden=sub!=='demande';$('#zalertes').hidden=sub!=='alertes';
+  if(sub==='alertes'){$('#acommune').value=selected;renderAlerts()}
+}
+$('#acommune').innerHTML=ZONES.map(z=>`<option>${z}</option>`).join('');
+document.querySelectorAll('.seg button').forEach(b=>b.onclick=()=>{sub=b.dataset.sub;renderSub()});
+$('#alist').onclick=async e=>{
+  const b=e.target.closest('.vb');if(!b)return;
+  if(b.dataset.del){
+    b.disabled=true;avsay('Envoi…');
+    const {error}=await sb.from('road_alerts').delete().eq('id',b.dataset.del);
+    if(error){avsay('Échec. Vérifie ta connexion.',true);b.disabled=false;return}
+    avsay('Alerte retirée.');loadAlerts();return;
+  }
+  const id=b.dataset.a,vote=+b.dataset.v;
+  b.disabled=true;avsay('Envoi…');
+  const {error}=await sb.from('alert_votes').upsert({voter_id:user.id,alert_id:id,vote},{onConflict:'voter_id,alert_id'});
+  if(error){avsay('Échec du vote. Vérifie ta connexion.',true);b.disabled=false;return}
+  avsay(vote===1?'Merci, alerte confirmée.':'Merci, ton avis est pris en compte.');
+  loadAlerts();
+};
+document.querySelectorAll('#ak .btn').forEach(b=>b.onclick=async()=>{
+  const zone=$('#acommune').value,quartier=$('#aquartier').value.trim().slice(0,40),kind=b.dataset.k;
+  b.disabled=true;
+  const {error}=await sb.from('road_alerts').insert({user_id:user.id,commune:zone,quartier,kind});
+  b.disabled=false;
+  if(error){asay(String(error.message).includes('ALERTE_TROP_RAPIDE')?'Une alerte vient d\'être envoyée. Attends 2 minutes avant la suivante.':'Échec de l\'envoi. Vérifie ta connexion.',true);return}
+  asay(KINDS[kind]+' à '+zone+(quartier?' ('+quartier+')':'')+' : merci, c\'est partagé.');
+  $('#aquartier').value='';
+  loadAlerts();
+});
+
 /* ---------- navigation ---------- */
 function render(){
   const z=tab==='zones';
@@ -295,7 +400,7 @@ function render(){
   if(tab==='jour')fillDay();
   if(tab==='semaine')$('#semaine').innerHTML=summary(keysWeek());
   if(tab==='mois')$('#mois').innerHTML=summary(keysMonth());
-  if(z){renderZones();loadReports()}
+  if(z){renderSub();renderZones();loadReports();loadAlerts()}
 }
 function step(dir){
   if(tab==='jour')cur.setDate(cur.getDate()+dir);else if(tab==='semaine')cur.setDate(cur.getDate()+7*dir);else{cur.setDate(1);cur.setMonth(cur.getMonth()+dir)}
@@ -307,7 +412,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.datase
 async function start(){
   $('#auth').hidden=true;$('#app').hidden=false;$('#out').hidden=false;
   await loadDays();render();
-  setInterval(()=>{if(tab==='zones')loadReports()},30000);
+  setInterval(()=>{if(tab==='zones'){loadReports();loadAlerts()}},30000);
 }
 (async()=>{
   const {data}=await sb.auth.getSession();
