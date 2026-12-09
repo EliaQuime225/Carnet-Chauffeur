@@ -83,6 +83,13 @@ li b.n{color:var(--neg)}
 .lv .btn[data-k="accident"]{border-color:var(--neg)}
 .lv .btn[data-k="route_barree"]{border-color:var(--ink)}
 @media (prefers-color-scheme:dark){.vb.on{color:#0F1A17}}
+.bprev{white-space:pre-wrap;background:var(--bg);border-radius:10px;padding:12px;font:inherit;font-size:15px;line-height:1.45;margin:10px 0 14px}
+.chk{display:flex;align-items:center;gap:10px;min-height:44px;margin:4px 0}
+.chk input{width:22px;height:22px;accent-color:var(--green);margin:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.two .btn{text-align:center;padding:0 8px;font-size:15px}
+details.bopt{margin:4px 0 8px}
+details.bopt summary{min-height:44px;display:flex;align-items:center;cursor:pointer;font-weight:600;color:var(--muted)}
 .msg{min-height:1.4em;font-size:15px;margin:10px 0 0}
 .msg.err{color:var(--neg)}
 [hidden]{display:none!important}
@@ -128,6 +135,34 @@ li b.n{color:var(--neg)}
 </section>
 <section id="semaine" hidden></section>
 <section id="mois" hidden></section>
+
+<div id="bilan" hidden>
+  <h2>Bilan pour le propriétaire</h2>
+  <div class="card p">
+    <details class="bopt">
+      <summary>Personnaliser (nom, numéro WhatsApp, véhicule)</summary>
+      <label for="b_owner">Nom du propriétaire</label>
+      <input id="b_owner" class="field" maxlength="40" autocomplete="off" placeholder="Ex. M. Koné">
+      <label for="b_phone">Numéro WhatsApp du propriétaire</label>
+      <input id="b_phone" class="field" type="tel" inputmode="tel" maxlength="20" autocomplete="off" placeholder="Ex. 07 00 00 00 00">
+      <label for="b_driver">Ton nom (signature)</label>
+      <input id="b_driver" class="field" maxlength="40" autocomplete="off">
+      <label for="b_vehicle">Véhicule (immatriculation)</label>
+      <input id="b_vehicle" class="field" maxlength="20" autocomplete="off" placeholder="Ex. 1234 AB 01">
+    </details>
+    <label class="chk"><input type="checkbox" id="b_reste"><span>Montrer ce qu'il me reste (ma marge)</span></label>
+    <p class="note" id="bnote"></p>
+    <pre class="bprev" id="bprev"></pre>
+    <button class="btn main" id="b_wa">Envoyer sur WhatsApp</button>
+    <div class="two">
+      <button class="btn" id="b_share">Partager le PDF</button>
+      <button class="btn" id="b_dl">Télécharger le PDF</button>
+    </div>
+    <button class="link" id="b_copy">Copier le message</button>
+    <p class="msg" id="bmsg"></p>
+    <p class="note">Le PDF contient le détail jour par jour. Le nom et le numéro restent sur ton téléphone.</p>
+  </div>
+</div>
 
 <section id="zones" hidden>
   <div class="seg">
@@ -390,6 +425,152 @@ document.querySelectorAll('#ak .btn').forEach(b=>b.onclick=async()=>{
   loadAlerts();
 });
 
+/* ---------- bilan mensuel ---------- */
+const BK='carnet_bilan_v1';
+const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
+const nb=s=>String(s).replace(/\u202f/g,'\u00a0');
+const money=n=>nb(fmt(n));
+const num0=n=>nb(new Intl.NumberFormat('fr-FR').format(n));
+function loadB(){try{return JSON.parse(localStorage.getItem(BK)||'{}')||{}}catch(e){return{}}}
+function saveB(o){try{localStorage.setItem(BK,JSON.stringify(o))}catch(e){}}
+function bOpts(){return{owner:$('#b_owner').value.trim().slice(0,40),phone:$('#b_phone').value.trim().slice(0,20),driver:$('#b_driver').value.trim().slice(0,40),vehicle:$('#b_vehicle').value.trim().slice(0,20),reste:$('#b_reste').checked}}
+function bilanFill(){const o=loadB();$('#b_owner').value=o.owner||'';$('#b_phone').value=o.phone||'';$('#b_driver').value=o.driver||'';$('#b_vehicle').value=o.vehicle||'';$('#b_reste').checked=!!o.reste}
+function monthLabel(){
+  const base=cur.toLocaleDateString('fr-FR',{month:'long',year:'numeric'});
+  const now=new Date(),last=new Date(cur.getFullYear(),cur.getMonth()+1,0).getDate();
+  const partial=cur.getFullYear()===now.getFullYear()&&cur.getMonth()===now.getMonth()&&now.getDate()<last;
+  return base+(partial?' (au '+now.getDate()+' '+now.toLocaleDateString('fr-FR',{month:'long'})+')':'');
+}
+function bilanData(){
+  const rows=keysMonth().map(dt=>({dt,d:days[key(dt)]})).filter(x=>counted(x.d)).map(x=>{const c=calc(x.d);return{dt:x.dt,r:c.r,f:x.d.carburant||0,a:x.d.autres||0,v:c.v,m:c.m}});
+  const S=k=>rows.reduce((s,x)=>s+x[k],0);
+  return{rows,n:rows.length,R:S('r'),F:S('f'),A:S('a'),V:S('v'),M:S('m')};
+}
+/* numéro WhatsApp : un numéro local à 10 chiffres reçoit l'indicatif 225 */
+function waNumber(v){let d=String(v||'').replace(/\D/g,'');if(d.startsWith('00'))d=d.slice(2);if(d.length===10)d='225'+d;return d.length>=11&&d.length<=15?d:''}
+function bilanMessage(b,o){
+  const L=['Bonjour'+(o.owner?' '+o.owner:'')+',','','Voici mon bilan '+(/^[aeiou]/i.test(monthLabel())?"d'":'de ')+monthLabel()+(o.vehicle?' pour le véhicule '+o.vehicle:'')+' :','',
+    'Jours travaillés : '+b.n,'Recettes : '+money(b.R),'Carburant ou recharge : '+money(b.F),'Autres frais : '+money(b.A),'Versements : '+money(b.V)];
+  if(o.reste)L.push('Il me reste : '+money(b.M));
+  L.push('','Moyenne par jour travaillé : recette '+money(Math.round(b.R/b.n))+', versement '+money(Math.round(b.V/b.n))+'.','Je peux vous envoyer le détail jour par jour en PDF.','','Cordialement,');
+  if(o.driver)L.push(o.driver);
+  return L.join('\n');
+}
+
+/* ---- PDF écrit à la main : police Helvetica intégrée, aucune bibliothèque ---- */
+const WR=[278,278,355,556,556,889,667,191,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,278,278,584,584,584,556,1015,667,667,722,722,667,611,778,722,278,500,667,556,833,722,778,667,778,722,667,611,722,667,944,667,667,611,278,278,278,469,556,333,556,556,500,556,556,278,556,556,222,222,500,222,833,556,556,556,556,333,500,278,556,500,722,500,500,500,334,260,334,584];
+const WB=[278,333,474,556,556,889,722,238,333,333,389,584,278,333,278,278,556,556,556,556,556,556,556,556,556,556,333,333,584,584,584,611,975,722,722,722,722,667,611,778,722,278,556,722,611,833,722,778,667,778,722,667,611,722,667,944,667,667,611,333,278,333,584,556,333,556,611,556,611,556,333,611,611,278,278,556,278,889,611,611,611,611,389,556,333,611,556,778,556,556,500,389,280,389,584];
+const dayLabel=dt=>dt.toLocaleDateString('fr-FR',{weekday:'short'})+' '+pad(dt.getDate())+'/'+pad(dt.getMonth()+1);
+function makePdf(b,o,title){
+  const W=595,H=842,ML=40,MR=555,LAST=775,GREEN='0.059 0.373 0.247 rg';
+  const pages=[];let ops,y;
+  const norm=s=>String(s).replace(/[\u202f\u00a0]/g,' ').replace(/[\u2018\u2019]/g,"'").replace(/[\u2013\u2014]/g,'-').replace(/\u2192/g,'->').replace(/[^\x00-\xff]/g,'?');
+  const enc=s=>norm(s).replace(/[\\()]/g,'\\$&');
+  const f2=n=>String(Math.round(n*100)/100);
+  const tw=(s,bold)=>{let w=0;for(const ch of s){const c=ch.charCodeAt(0);w+=c>=32&&c<=126?(bold?WB:WR)[c-32]:556}return w/1000};
+  const newPage=()=>{ops=[];pages.push(ops);y=50};
+  const T=(x,yy,s,size,bold,right,col)=>{const w=right?tw(norm(s),bold)*size:0;ops.push((col||'0 g')+' BT /F'+(bold?2:1)+' '+size+' Tf '+f2(x-w)+' '+f2(H-yy)+' Td ('+enc(s)+') Tj ET')};
+  const L=(x1,yy,x2,gray,wd)=>ops.push(f2(gray)+' G '+f2(wd)+' w '+f2(x1)+' '+f2(H-yy)+' m '+f2(x2)+' '+f2(H-yy)+' l S');
+  const Rc=(x,yy,w,h,g)=>ops.push(g+' g '+f2(x)+' '+f2(H-yy-h)+' '+f2(w)+' '+f2(h)+' re f');
+
+  newPage();
+  T(ML,y,'BILAN MENSUEL',20,true,false,GREEN);y+=26;
+  T(ML,y,title,14,true);y+=24;
+  [['Chauffeur',o.driver],['Véhicule',o.vehicle],['Propriétaire',o.owner]].filter(x=>x[1]).forEach(([k,v])=>{T(ML,y,k+' : '+v,11);y+=16});
+  y+=4;L(ML,y,MR,0.6,1);y+=24;
+
+  const sm=[['Jours travaillés',String(b.n)],['Recettes',money(b.R)],['Carburant ou recharge',money(b.F)],['Autres frais',money(b.A)],['Versements au propriétaire',money(b.V)]];
+  if(o.reste)sm.push(['Reste au chauffeur (après frais et versements)',money(b.M)]);
+  sm.forEach(([k,v],i)=>{const last=o.reste&&i===sm.length-1;T(ML,y,k,12,last);T(MR,y,v,12,true,true);L(ML,y+7,MR,0.85,0.5);y+=24});
+
+  y+=14;T(ML,y,'Détail jour par jour (montants en F)',12,true);y+=18;
+  const cols=o.reste?['Recette','Carburant','Autres frais','Versement','Reste']:['Recette','Carburant','Autres frais','Versement'];
+  const cw=(MR-ML-92)/cols.length,xr=i=>ML+92+cw*(i+1);
+  const head=()=>{Rc(ML,y-12,MR-ML,18,0.93);T(ML+4,y,'Jour',9.5,true);cols.forEach((c,i)=>T(xr(i)-4,y,c,9.5,true,true));y+=19};
+  head();
+  b.rows.forEach(r=>{
+    if(y>LAST){newPage();head()}
+    T(ML+4,y,dayLabel(r.dt),9.5);
+    [r.r,r.f,r.a,r.v].concat(o.reste?[r.m]:[]).forEach((v,i)=>T(xr(i)-4,y,v?num0(v):'-',9.5,false,true));
+    L(ML,y+5,MR,0.9,0.4);y+=17;
+  });
+  if(y>LAST){newPage();head()}
+  L(ML,y-9,MR,0.3,1);
+  T(ML+4,y+4,'Total',10,true);
+  [b.R,b.F,b.A,b.V].concat(o.reste?[b.M]:[]).forEach((v,i)=>T(xr(i)-4,y+4,num0(v),10,true,true));
+
+  const now=new Date(),when=pad(now.getDate())+'/'+pad(now.getMonth()+1)+'/'+now.getFullYear();
+  pages.forEach((pg,i)=>{ops=pg;T(ML,818,'CARNET CHAUFFEUR \u00b7 établi le '+when+' \u00b7 page '+(i+1)+'/'+pages.length,8,false,false,'0.45 g')});
+
+  const objs=['',''];const add=s=>{objs.push(s);return objs.length};
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>');
+  add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
+  const info=add('<< /Title ('+enc('Bilan '+title)+') /Producer (CARNET CHAUFFEUR) >>');
+  const kids=[];
+  pages.forEach(pg=>{
+    const body=pg.join('\n');
+    const cid=add('<< /Length '+body.length+' >>\nstream\n'+body+'\nendstream');
+    kids.push(add('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 '+W+' '+H+'] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents '+cid+' 0 R >>')+' 0 R');
+  });
+  objs[0]='<< /Type /Catalog /Pages 2 0 R >>';
+  objs[1]='<< /Type /Pages /Kids ['+kids.join(' ')+'] /Count '+pages.length+' >>';
+  let out='%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n';const offs=[];
+  objs.forEach((s,i)=>{offs.push(out.length);out+=(i+1)+' 0 obj\n'+s+'\nendobj\n'});
+  const x0=out.length;
+  out+='xref\n0 '+(objs.length+1)+'\n0000000000 65535 f \n'+offs.map(n=>String(n).padStart(10,'0')+' 00000 n \n').join('')+'trailer\n<< /Size '+(objs.length+1)+' /Root 1 0 R /Info '+info+' 0 R >>\nstartxref\n'+x0+'\n%%EOF';
+  return Uint8Array.from(out,c=>c.charCodeAt(0)&255);
+}
+function pdfFile(){
+  const b=bilanData(),o=bOpts();
+  const slug=cur.toLocaleDateString('fr-FR',{month:'long',year:'numeric'}).normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,'-');
+  return{bytes:makePdf(b,o,cap(monthLabel())),name:'Bilan-'+slug+'.pdf'};
+}
+
+/* ---- écran du bilan ---- */
+const bsay=(t,err)=>{const m=$('#bmsg');m.textContent=t;m.className='msg'+(err?' err':'')};
+function renderBilan(){
+  const b=bilanData(),box=$('#bilan');
+  box.hidden=!(tab==='mois'&&b.n>0);
+  if(box.hidden)return;
+  const o=bOpts();
+  $('#bnote').textContent='Message prêt à envoyer'+(o.owner?' à '+o.owner:' au propriétaire')+' :';
+  $('#bprev').textContent=bilanMessage(b,o);
+}
+['b_owner','b_phone','b_driver','b_vehicle'].forEach(id=>$('#'+id).addEventListener('input',()=>{saveB(bOpts());renderBilan()}));
+$('#b_reste').addEventListener('change',()=>{saveB(bOpts());renderBilan()});
+$('#b_wa').onclick=()=>{
+  const b=bilanData();if(!b.n)return;
+  const o=bOpts(),num=waNumber(o.phone);
+  const url='https://wa.me/'+num+'?text='+encodeURIComponent(bilanMessage(b,o));
+  if(!window.open(url,'_blank'))location.href=url;
+  bsay(num?'WhatsApp s\'ouvre avec le message prêt pour le propriétaire.':'WhatsApp s\'ouvre : choisis le propriétaire dans tes contacts.');
+};
+$('#b_copy').onclick=async()=>{
+  const b=bilanData();if(!b.n)return;
+  try{await navigator.clipboard.writeText(bilanMessage(b,bOpts()));bsay('Message copié. Colle-le où tu veux.')}
+  catch(e){bsay('Copie impossible. Appuie longuement sur le message pour le copier.',true)}
+};
+function downloadPdf(f){
+  const url=URL.createObjectURL(new Blob([f.bytes],{type:'application/pdf'}));
+  const a=document.createElement('a');a.href=url;a.download=f.name;document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),15000);
+}
+$('#b_dl').onclick=()=>{
+  if(!bilanData().n)return;
+  try{downloadPdf(pdfFile());bsay('PDF téléchargé. Cherche-le dans tes téléchargements.')}
+  catch(e){bsay('Impossible de créer le PDF.',true)}
+};
+$('#b_share').onclick=async()=>{
+  if(!bilanData().n)return;
+  let f;try{f=pdfFile()}catch(e){bsay('Impossible de créer le PDF.',true);return}
+  const file=new File([f.bytes],f.name,{type:'application/pdf'});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){
+    try{await navigator.share({files:[file],title:f.name});bsay('PDF partagé.');return}
+    catch(e){if(e&&e.name==='AbortError')return}
+  }
+  downloadPdf(f);bsay('Ton téléphone ne permet pas le partage direct : le PDF a été téléchargé.');
+};
+
 /* ---------- navigation ---------- */
 function render(){
   const z=tab==='zones';
@@ -400,6 +581,7 @@ function render(){
   if(tab==='jour')fillDay();
   if(tab==='semaine')$('#semaine').innerHTML=summary(keysWeek());
   if(tab==='mois')$('#mois').innerHTML=summary(keysMonth());
+  renderBilan();
   if(z){renderSub();renderZones();loadReports();loadAlerts()}
 }
 function step(dir){
@@ -411,7 +593,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{tab=b.datase
 
 async function start(){
   $('#auth').hidden=true;$('#app').hidden=false;$('#out').hidden=false;
-  await loadDays();render();
+  await loadDays();bilanFill();render();
   setInterval(()=>{if(tab==='zones'){loadReports();loadAlerts()}},30000);
 }
 (async()=>{
